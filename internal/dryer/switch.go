@@ -52,11 +52,16 @@ func (s *Switcher) BreakthroughSwitch(ctx context.Context, spentID, standbyID st
 	if !ok || standby.State != BedStandby {
 		return fmt.Errorf("standby bed is not available")
 	}
+	// The standby bed must not be connected to the product flow before the
+	// spent bed is isolated. Connecting standby first leaves both beds' outlets
+	// open at once, causing a short reverse-blowback that spoils the standby
+	// outlet dewpoint. Freeze and isolate the spent bed, confirm the isolation
+	// via pressure delta, and only then connect the standby bed.
 	steps := []SwitchStep{
 		{Action: ActionFreeze, BedID: spentID, At: now.UTC()},
-		{Action: ActionConnectStandby, BedID: standbyID, At: now.UTC()},
-		{Action: ActionConfirmDelta, BedID: standbyID, At: now.UTC()},
 		{Action: ActionIsolateOutlet, BedID: spentID, At: now.UTC()},
+		{Action: ActionConfirmDelta, BedID: spentID, At: now.UTC()},
+		{Action: ActionConnectStandby, BedID: standbyID, At: now.UTC()},
 		{Action: ActionResume, BedID: standbyID, At: now.UTC()},
 	}
 	for _, step := range steps {
