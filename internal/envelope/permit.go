@@ -35,7 +35,14 @@ func (m *PermitManager) CommitClear(evaluation Evaluation, cavernID, operationID
 		return m.Hold(cavernID, operationID, evaluation.PolicyRevision, "envelope evaluation blocked", now), fmt.Errorf("envelope evaluation is not clear")
 	}
 	proof := journal.NewPressureProof(cavernID, operationID, evaluation.PolicyRevision, evaluation.Thermal, observations, evaluation.Quorum, now)
-	permit := model.NewHoldPermit(cavernID, operationID, evaluation.PolicyRevision, "proof commit pending", now)
+	// The durable pressure proof is the recoverable evidence for a clear permit,
+	// so it must be written before the in-memory permit is marked clear. A write
+	// failure leaves the permit on hold and surfaces an error instead of
+	// releasing the cavern without recoverable evidence.
+	if err := m.writer.SavePressureProof(proof); err != nil {
+		return m.Hold(cavernID, operationID, evaluation.PolicyRevision, "pressure proof not durable", now), fmt.Errorf("save envelope trace: %w", err)
+	}
+	permit := model.NewHoldPermit(cavernID, operationID, evaluation.PolicyRevision, "proof committed", now)
 	cleared, err := permit.Clear(proof.Revision, now)
 	if err != nil {
 		return permit, err
@@ -43,9 +50,6 @@ func (m *PermitManager) CommitClear(evaluation Evaluation, cavernID, operationID
 	m.mu.Lock()
 	m.permits[cavernID] = cleared
 	m.mu.Unlock()
-	if err := m.writer.SavePressureProof(proof); err != nil {
-		return cleared, fmt.Errorf("save envelope trace: %w", err)
-	}
 	return cleared, nil
 }
 

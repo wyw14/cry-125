@@ -32,8 +32,11 @@ func (s *Settlement) Review(cavern model.Cavern, session model.OperationSession,
 		return s.permits.Hold(cavern.ID, session.ID, evaluation.PolicyRevision, "settlement evidence is incomplete", now), fmt.Errorf("settlement does not satisfy envelope")
 	}
 	permit, err := s.permits.CommitClear(evaluation, cavern.ID, session.ID, observations, now)
-	if err != nil && permit.State == model.PermitClear {
-		return permit, nil
+	if err != nil {
+		// A settlement error (e.g. pressure proof not durable) means the clear
+		// permit could not be committed with recoverable evidence. The cavern
+		// must stay on hold; never release it on a failed commit.
+		return permit, err
 	}
-	return permit, err
+	return permit, nil
 }
