@@ -14,8 +14,6 @@ type LeaseManager struct {
 	leases   map[string]model.RouteLease
 	fences   map[string]uint64
 	capacity map[string]int
-	pending  int
-	ready    chan struct{}
 }
 
 func NewLeaseManager(routes map[string]int) (*LeaseManager, error) {
@@ -33,10 +31,16 @@ func NewLeaseManager(routes map[string]int) (*LeaseManager, error) {
 		leases:   map[string]model.RouteLease{},
 		fences:   map[string]uint64{},
 		capacity: copy,
-		ready:    make(chan struct{}),
 	}, nil
 }
 
+// Acquire reserves a route lease for an operation. The capacity check and the
+// lease insertion are performed atomically under m.mu so that two concurrent
+// acquisitions of a capacity-1 route (e.g. a charge request and a discharge
+// request arriving in the same millisecond) cannot both succeed: the first
+// caller records its lease while holding the lock, and the second caller
+// observes the now-occupied route and fails. A route may only be owned by a
+// single operation at a time.
 func (m *LeaseManager) Acquire(routeID, ownerID, cavernID string, direction model.RouteDirection, ttl time.Duration, now time.Time) (model.RouteLease, error) {
 	if ownerID == "" || cavernID == "" {
 		return model.RouteLease{}, fmt.Errorf("owner and cavern are required")
@@ -45,25 +49,15 @@ func (m *LeaseManager) Acquire(routeID, ownerID, cavernID string, direction mode
 		return model.RouteLease{}, fmt.Errorf("lease ttl must be positive")
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	capacity, ok := m.capacity[routeID]
 	if !ok {
-		m.mu.Unlock()
 		return model.RouteLease{}, fmt.Errorf("route %s does not exist", routeID)
 	}
 	active := m.activeForRouteLocked(routeID, now)
 	if len(active) >= capacity {
-		m.mu.Unlock()
 		return model.RouteLease{}, fmt.Errorf("route %s is occupied", routeID)
 	}
-	m.pending++
-	if m.pending == 2 {
-		close(m.ready)
-	}
-	ready := m.ready
-	m.mu.Unlock()
-	<-ready
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.fences[routeID]++
 	lease := model.NewRouteLease(routeID, ownerID, cavernID, direction, m.fences[routeID], now, ttl)
 	if err := lease.Validate(); err != nil {
