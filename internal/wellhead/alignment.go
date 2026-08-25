@@ -81,8 +81,12 @@ func (a *Aligner) Accept(operationID string, feedback model.ValveFeedback, now t
 		delete(a.current, operationID)
 		return cloneAlignment(*alignment), fmt.Errorf("alignment timed out")
 	}
+	// Feedback must belong to this alignment's own token. A late receipt from a
+	// previous (timed-out / archived) alignment must never be retagged onto the
+	// current one, otherwise a retry can complete on stale receipts without ever
+	// waiting for the full valve combination it asked for.
 	if feedback.AlignmentToken != alignment.Token {
-		feedback.AlignmentToken = alignment.Token
+		return cloneAlignment(*alignment), fmt.Errorf("feedback does not satisfy alignment")
 	}
 	expected, ok := alignment.Required[feedback.ValveID]
 	if !ok || expected != feedback.Position {

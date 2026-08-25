@@ -24,7 +24,11 @@ func (b *FeedbackBook) Record(feedback model.ValveFeedback) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	key := feedback.ValveID
+	// Key the latest observation by alignment token AND valve so that a late
+	// receipt from a previous (timed-out) alignment cannot occupy the "latest"
+	// slot for a valve and leak into the next alignment attempt. Per-token
+	// ordering is still enforced within each alignment's own valve combination.
+	key := feedback.AlignmentToken + "|" + feedback.ValveID
 	if existing, ok := b.latest[key]; ok && !feedback.ObservedAt.After(existing.ObservedAt) {
 		return fmt.Errorf("feedback does not advance valve observation")
 	}
